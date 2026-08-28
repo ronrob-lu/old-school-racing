@@ -1,6 +1,80 @@
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 const speedDisplay = document.getElementById('speedDisplay');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const highscoreDisplay = document.getElementById('highscoreDisplay');
+const upgradeBtn = document.getElementById('upgradeBtn');
+
+// Telegram WebApp Initialization
+let tg = null;
+let highscore = 0;
+let currentScore = 0;
+
+if (window.Telegram && window.Telegram.WebApp) {
+    tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+
+    // Show upgrade button if in telegram
+    upgradeBtn.style.display = 'block';
+
+    // Load Highscore
+    if (tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) {
+        tg.CloudStorage.getItem('highscore', (err, value) => {
+            if (!err && value) {
+                highscore = parseInt(value, 10);
+                highscoreDisplay.textContent = highscore;
+            }
+        });
+    }
+}
+
+let saveTimeout = null;
+function saveHighscore() {
+    if (currentScore > highscore) {
+        highscore = Math.floor(currentScore);
+        highscoreDisplay.textContent = highscore;
+
+        // Debounce cloud save to avoid spamming the API
+        if (saveTimeout) {
+            clearTimeout(saveTimeout);
+        }
+
+        saveTimeout = setTimeout(() => {
+            if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) {
+                tg.CloudStorage.setItem('highscore', highscore.toString(), (err, success) => {
+                    if (err) console.error("Error saving highscore", err);
+                });
+            }
+        }, 1000);
+    }
+}
+
+upgradeBtn.addEventListener('click', () => {
+    if (car.isUpgraded) return;
+
+    if (tg) {
+        tg.showConfirm("Pay 10 Stars to upgrade to a faster car?", (confirmed) => {
+            if (confirmed) {
+                // Simulate successful purchase
+                upgradeVehicle();
+            }
+        });
+    } else {
+        // Fallback for non-telegram env
+        if (confirm("Pay 10 Stars to upgrade to a faster car?")) {
+            upgradeVehicle();
+        }
+    }
+});
+
+function upgradeVehicle() {
+    car.isUpgraded = true;
+    car.sprite = 'car_blue_1.png';
+    car.maxSpeed = 900;
+    car.acceleration = 600;
+    upgradeBtn.style.display = 'none';
+}
 
 function resize() {
     canvas.width = window.innerWidth;
@@ -74,7 +148,8 @@ const car = {
     acceleration: 400,
     friction: 200,
     turnSpeed: 3,
-    sprite: 'car_blue_1.png'
+    sprite: 'motorcycle_red.png',
+    isUpgraded: false
 };
 
 const keys = {
@@ -91,23 +166,39 @@ window.addEventListener('keyup', e => {
     if (keys.hasOwnProperty(e.key)) keys[e.key] = false;
 });
 
-const track = [];
+// Touch controls for mobile
+window.addEventListener('touchstart', e => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+        const touch = e.changedTouches[i];
+        if (touch.clientX < window.innerWidth / 2) {
+            keys.ArrowLeft = true;
+        } else {
+            keys.ArrowRight = true;
+        }
+        keys.ArrowUp = true; // Auto accelerate on touch
+    }
+});
+
+window.addEventListener('touchend', e => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+        const touch = e.changedTouches[i];
+        if (touch.clientX < window.innerWidth / 2) {
+            keys.ArrowLeft = false;
+        } else {
+            keys.ArrowRight = false;
+        }
+    }
+    if (e.touches.length === 0) {
+        keys.ArrowUp = false;
+    }
+});
+
 const tileSize = 128;
 const trackWidth = 20;
-const trackHeight = 20;
 const camera = { x: 0, y: 0 };
 
 function generateTrack() {
-    for (let y = 0; y < trackHeight; y++) {
-        track[y] = [];
-        for (let x = 0; x < trackWidth; x++) {
-            if (x >= 4 && x <= 14) {
-                track[y][x] = 'road_asphalt01.png';
-            } else {
-                track[y][x] = 'land_grass01.png';
-            }
-        }
-    }
+    // Generate track dynamically in draw() instead of statically
 }
 
 let lastTime = performance.now();
@@ -128,14 +219,25 @@ function update(dt) {
     if (car.speed > car.maxSpeed) car.speed = car.maxSpeed;
     if (car.speed < -car.maxSpeed / 2) car.speed = -car.maxSpeed / 2;
 
+    // Direction always goes to the top (angle is 0)
+    car.angle = 0;
+
+    // Steering only moves left and right on the X axis, constrained to the road
     if (car.speed !== 0) {
         const turnDir = car.speed > 0 ? 1 : -1;
-        if (keys.ArrowLeft) car.angle -= car.turnSpeed * turnDir * dt;
-        if (keys.ArrowRight) car.angle += car.turnSpeed * turnDir * dt;
+        // Turn speed now dictates horizontal translation speed rather than angle
+        const sidewaysSpeed = 400 * dt;
+        if (keys.ArrowLeft) car.x -= sidewaysSpeed;
+        if (keys.ArrowRight) car.x += sidewaysSpeed;
     }
 
-    car.x += Math.sin(car.angle) * car.speed * dt;
-    car.y -= Math.cos(car.angle) * car.speed * dt;
+    // Move forward (decrease Y)
+    car.y -= car.speed * dt;
+
+    // Update score based on distance travelled up (negative Y)
+    currentScore = Math.max(0, Math.floor((300 - car.y) / 10));
+    scoreDisplay.textContent = currentScore;
+    saveHighscore();
 
     camera.x = car.x - canvas.width / 2;
     camera.y = car.y - canvas.height / 2;
@@ -149,10 +251,17 @@ function draw() {
     ctx.save();
     ctx.translate(-camera.x, -camera.y);
 
-    // Draw track
-    for (let y = 0; y < trackHeight; y++) {
+    // Draw endless track
+    // Calculate visible range based on camera y
+    const startY = Math.floor(camera.y / tileSize);
+    const endY = startY + Math.ceil(canvas.height / tileSize) + 1;
+
+    for (let y = startY; y < endY; y++) {
         for (let x = 0; x < trackWidth; x++) {
-            const tileName = track[y][x];
+            let tileName = 'land_grass01.png';
+            if (x >= 4 && x <= 14) {
+                tileName = 'road_asphalt01.png';
+            }
             const tileData = spritesheets.tiles[tileName];
             if (tileData && images.tiles) {
                 ctx.drawImage(
