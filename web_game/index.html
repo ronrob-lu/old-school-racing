@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Car Racing Game</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
         body {
             margin: 0;
@@ -27,7 +28,12 @@
     </style>
 </head>
 <body>
-    <div id="ui">Speed: <span id="speedDisplay">0</span></div>
+    <div id="ui">
+        Speed: <span id="speedDisplay">0</span><br>
+        Score: <span id="scoreDisplay">0</span><br>
+        Highscore: <span id="highscoreDisplay">0</span><br>
+        <button id="upgradeBtn" style="margin-top: 10px; padding: 5px; cursor: pointer; display: none;">Upgrade Vehicle (10 ⭐)</button>
+    </div>
     <canvas id="gameCanvas"></canvas>
     <script src="game.js"></script>
 </body>
